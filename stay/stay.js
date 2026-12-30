@@ -7,5 +7,62 @@ function translate(){document.documentElement.lang=lang;document.title=lang==='e
 function setLanguage(next){lang=next;try{localStorage.setItem('yatsuo-language',lang);const url=new URL(location.href);url.searchParams.set('lang',lang);history.replaceState(null,'',url)}catch(_){}render()}
 const events=[["2027-03-14", "2027-03-14", "シイタケ菌打ち＆餅つき"], ["2027-03-15", "2027-03-15", "味噌づくり"], ["2027-04-17", "2027-04-17", "ピザづくりワークショップ"], ["2027-05-03", "2027-05-04", "田植え"], ["2027-06-12", "2027-06-12", "梅仕事"], ["2027-08-07", "2027-08-07", "夏休みイベント"], ["2027-09-04", "2027-09-05", "稲刈り"], ["2027-10-16", "2027-10-16", "真菰収穫"], ["2027-11-23", "2027-11-23", "新嘗祭"], ["2027-12-11", "2027-12-11", "しめ縄づくり"]];
 function shift(s,n){const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
-function render(){const month=$('#month').value;if(!month)return;const first=month+'-01',count=new Date(Number(month.slice(0,4)),Number(month.slice(5)),0).getDate();let html=['日','月','火','水','木','金','土'].map(x=>`<div class="day week">${t(x)}</div>`).join('');html+='<div></div>'.repeat(new Date(first+'T00:00:00Z').getUTCDay());for(let i=1;i<=count;i++){const d=month+'-'+String(i).padStart(2,'0'),event=events.find(e=>d>=shift(e[0],-1)&&d<=e[1]);html+=`<div class="day ${event?'blocked':''}">${i}<small>${event?(lang==='en'?'Closed':'休止'):(lang==='en'?'Check':'要確認')}</small></div>`}$('#calendar').innerHTML=html;$('#publicEvents').replaceChildren(...events.map(e=>{const li=document.createElement('li');li.textContent=e[0]+(e[1]!==e[0]?' – '+e[1]:'')+'　'+t(e[2]);return li}));translate()}
+
+const currentYear=new Date().getFullYear(),minYear=currentYear-1,maxYear=currentYear+10;
+function updateMonthControls(){
+ const [year,month]=$('#month').value.split('-').map(Number);
+ $('#monthHeading').textContent=new Intl.DateTimeFormat(lang==='en'?'en-US':'ja-JP',{year:'numeric',month:'long',timeZone:'UTC'}).format(new Date(Date.UTC(year,month-1,1)));
+ $('#yearJump').replaceChildren(...Array.from({length:maxYear-minYear+1},(_,i)=>{const o=document.createElement('option');o.value=minYear+i;o.textContent=minYear+i;return o}));
+ $('#monthJump').replaceChildren(...Array.from({length:12},(_,i)=>{const o=document.createElement('option');o.value=i+1;o.textContent=lang==='en'?new Intl.DateTimeFormat('en-US',{month:'short',timeZone:'UTC'}).format(new Date(Date.UTC(2027,i,1))):(i+1)+'月';return o}));
+ $('#yearJump').value=year;$('#monthJump').value=month;
+ document.querySelector('[onclick="moveMonth(-1)"]').disabled=year<=minYear&&month===1;
+ document.querySelector('[onclick="moveMonth(1)"]').disabled=year>=maxYear&&month===12;
+}
+function showMonth(year,month){if(year<minYear||year>maxYear)return;$('#month').value=year+'-'+String(month).padStart(2,'0');render()}
+function moveMonth(offset){const [year,month]=$('#month').value.split('-').map(Number),d=new Date(Date.UTC(year,month-1+offset,1));showMonth(d.getUTCFullYear(),d.getUTCMonth()+1)}
+function jumpMonth(){showMonth(Number($('#yearJump').value),Number($('#monthJump').value))}
+function goToCurrentMonth(){const d=new Date();showMonth(d.getFullYear(),d.getMonth()+1)}
+
+let hasCheckedDates=false;
+function parseTypedDate(raw){
+ let value=raw.trim().replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+ if(/^\d{8}$/.test(value))value=value.slice(0,4)+'/'+value.slice(4,6)+'/'+value.slice(6);
+ const m=/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/.exec(value);if(!m)return null;
+ const year=Number(m[1]),month=Number(m[2]),day=Number(m[3]);
+ if(year<1000||year>9999)return null;
+ const d=new Date(Date.UTC(year,month-1,day));
+ if(d.getUTCFullYear()!==year||d.getUTCMonth()!==month-1||d.getUTCDate()!==day)return null;
+ return `${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+}
+function checkDates(moveCalendar=true){
+ hasCheckedDates=true;const arrival=parseTypedDate($('#arrival').value),departure=parseTypedDate($('#departure').value),result=$('#dateResult');
+ const invalidStart=!arrival,invalidEnd=!departure||(arrival&&departure<=arrival);
+ $('#arrival').setAttribute('aria-invalid',String(invalidStart));$('#departure').setAttribute('aria-invalid',String(invalidEnd));
+ result.classList.add('warning');
+ if(invalidStart||invalidEnd){result.textContent=lang==='en'?'Enter valid dates as YYYY/MM/DD or YYYYMMDD. Check-out must be after check-in.':'日付を「2027/03/20」または「20270320」で入力してください。チェックアウトはチェックインより後の日付を指定してください。';return}
+ $('#arrival').value=arrival.replaceAll('-','/');$('#departure').value=departure.replaceAll('-','/');
+ const matches=events.filter(e=>arrival<=e[1]&&departure>shift(e[0],-1));
+ result.classList.toggle('warning',matches.length>0);
+ const nights=Math.round((new Date(departure+'T00:00:00Z')-new Date(arrival+'T00:00:00Z'))/86400000);
+ const summary=lang==='en'?`${arrival} – ${departure} · ${nights} night${nights===1?'':'s'}. `:`${arrival} 〜 ${departure}・${nights}泊。`;
+ result.textContent=summary+(matches.length?(lang==='en'?'Overlaps planned event closures: ':'行事による休止予定と重なります：')+matches.map(e=>t(e[2])).join(lang==='en'?', ':'、'):(lang==='en'?'No overlap with registered event closures. Availability still requires confirmation; bookings are not open yet.':'登録済みの行事による休止予定とは重なりません。空室は要確認です。現在は予約受付前です。'));
+ if(moveCalendar){const [y,m]=arrival.split('-').map(Number);showMonth(y,m)}
+}
+function render(){
+ const month=$('#month').value;if(!month)return;updateMonthControls();
+ const first=month+'-01',count=new Date(Number(month.slice(0,4)),Number(month.slice(5)),0).getDate(),last=month+'-'+String(count).padStart(2,'0');
+ let html=['日','月','火','水','木','金','土'].map(x=>`<div class="day week">${t(x)}</div>`).join('');
+ html+='<div></div>'.repeat(new Date(first+'T00:00:00Z').getUTCDay());
+ for(let i=1;i<=count;i++){const d=month+'-'+String(i).padStart(2,'0'),event=events.find(e=>d>=shift(e[0],-1)&&d<=e[1]);html+=`<div class="day ${event?'blocked':''}">${i}<small>${event?(lang==='en'?'Closed':'休止'):(lang==='en'?'Check':'要確認')}</small></div>`}
+ $('#calendar').innerHTML=html;
+ const visible=events.filter(e=>shift(e[0],-1)<=last&&e[1]>=first);
+ $('#monthClosures').replaceChildren(...(visible.length?visible.map(e=>{const li=document.createElement('li');li.textContent=`${shift(e[0],-1)} – ${e[1]} : ${t(e[2])}`;return li}):[Object.assign(document.createElement('li'),{textContent:lang==='en'?'No registered event closures this month. Availability requires confirmation.':'この月の行事による休止予定は登録されていません。空室は要確認です。'})]));
+ $('#publicEvents').replaceChildren(...events.map(e=>{
+ const li=document.createElement('li'),text=document.createElement('span'),button=document.createElement('button');
+ text.textContent=e[0]+(e[1]!==e[0]?' – '+e[1]:'')+'　'+t(e[2]);button.type='button';button.className='secondary event-month-button';button.textContent=lang==='en'?'View month →':'この月を見る →';button.setAttribute('aria-label',(lang==='en'?'View month for ':'この月を見る：')+t(e[2]));
+ button.addEventListener('click',()=>{const [y,m]=e[0].split('-').map(Number);showMonth(y,m);$('#calendarPanel').scrollIntoView({behavior:'smooth',block:'start'});$('#monthHeading').focus({preventScroll:true})});li.append(text,button);return li;
+ }));
+ translate();if(hasCheckedDates)checkDates(false);
+}
+$('#dateCheck').addEventListener('submit',event=>{event.preventDefault();checkDates()});
 render();
